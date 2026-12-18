@@ -9,6 +9,40 @@ const Settings = {
   overrideWidgetValue: true,
 }
 
+function formatLogArg(value) {
+  if (value instanceof Error) return value.stack || `${value.name}: ${value.message}`;
+  if (typeof value === "string") return value;
+
+  try {
+    const seen = new WeakSet();
+    return JSON.stringify(value, (_key, item) => {
+      if (typeof item === "bigint") return `${item}n`;
+      if (item instanceof Error) {
+        return { name: item.name, message: item.message, stack: item.stack };
+      }
+      if (item && typeof item === "object") {
+        if (seen.has(item)) return "[Circular]";
+        seen.add(item);
+      }
+      return item;
+    }, 2) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function log(level, ...args) {
+  console[level](...args);
+  if (!Settings.debug) return;
+
+  const message = args.map(formatLogArg).join(" ").slice(0, 131072);
+  api.fetchApi("/shinich39/comfyui-global-prompts/log", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ level, message }),
+  }).catch(() => {});
+}
+
 function showError(message = "", life = 5000) {
   app?.extensionManager?.toast?.add({
     severity: "error",
@@ -169,7 +203,7 @@ app.registerExtension({
       id: 'shinich39.GlobalPrompt.Debug',
       category: ['GlobalPrompt', 'NO MORE THINKING', 'Debug'],
       name: 'Debug',
-      tooltip: 'Write prompts in the browser console for debug.',
+      tooltip: 'Write debug logs to the Python terminal and browser console.',
       type: 'boolean',
       defaultValue: Settings.debug,
       onChange: (value) => {
@@ -224,7 +258,7 @@ app.registerExtension({
           try {
             r = replaceDynamicPrompts(r);
           } catch(err) {
-            console.error(`[comfyui-global-prompts][#${node.id}] ${err.message}\n${r}`);
+            log("error", `[comfyui-global-prompts][#${node.id}] ${err.message}\n${r}`);
             showError(`#${node.id}: ${err.message}`);
           }
 
@@ -239,7 +273,7 @@ app.registerExtension({
           }
 
           if (Settings["debug"]) {
-            console.log(`[comfyui-global-prompts][#${node.id}]\n${r}`);
+            log("log", `[comfyui-global-prompts][#${node.id}]\n${r}`);
           }
 
           return r;
